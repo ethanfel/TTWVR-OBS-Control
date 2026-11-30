@@ -36,20 +36,31 @@ void press(Action action,bool active) {++commands; pressed=action; expectedActiv
 bool drawObsPanel(Surface&,const studio::Status&,const studio::Picture&) {++draws; return true;}
 
 int wmain(int argc,wchar_t** argv) {
-    if (argc!=3 || (std::wcscmp(argv[1],L"1.1.7") && std::wcscmp(argv[1],L"1.1.8"))) return 2;
+    if (argc!=3) return 2;
     auto module=LoadLibraryExW(argv[2],nullptr,DONT_RESOLVE_DLL_REFERENCES);
     if (!module) {std::fprintf(stderr,"Could not map TTWVR: %lu\n",GetLastError()); return 3;}
     auto* base=reinterpret_cast<BYTE*>(module);
     wrist::MenuLayout m;
     if (!wrist::findMenuLayout(module,m)) {std::puts("Menu layout missing"); return 4;}
     const std::array<wrist::MenuCall,5> calls={m.draw,m.step,m.input,m.section,m.redraw};
-    const unsigned oldSites[]={0x12bc66,0x13ca91,0x13cb88,0x13ca61,0x101bfe};
-    const unsigned newSites[]={0x138056,0x149651,0x149748,0x149621,0x10be2e};
-    const bool newer=!std::wcscmp(argv[1],L"1.1.8");
+    // Independent offsets from the released DLLs, used only by this test.
+    struct Fixture {
+        const wchar_t* version;
+        std::array<unsigned,5> sites;
+        unsigned page, category;
+    };
+    constexpr Fixture fixtures[]={
+        {L"1.1.7",{0x12bc66,0x13ca91,0x13cb88,0x13ca61,0x101bfe},0x124aa20,0xf7d12c},
+        {L"1.1.8",{0x138056,0x149651,0x149748,0x149621,0x10be2e},0x1456ed0,0x118812c},
+        {L"1.1.9",{0x139246,0x14a861,0x14a95e,0x14a831,0x10cfee},0x14e4060,0x121512c}
+    };
+    const Fixture* expected=nullptr;
+    for (const auto& f:fixtures) if (std::wcscmp(argv[1],f.version)==0) expected=&f;
+    if (!expected) return 2;
     for (size_t i=0;i<calls.size();++i)
-        if (calls[i].site!=base+(newer?newSites:oldSites)[i] || destination(calls[i].site)!=calls[i].target) return 5;
-    if (m.page!=reinterpret_cast<int*>(base+(newer?0x1456ed0:0x124aa20)) ||
-        m.category!=reinterpret_cast<int*>(base+(newer?0x118812c:0xf7d12c))) return 6;
+        if (calls[i].site!=base+expected->sites[i] || destination(calls[i].site)!=calls[i].target) return 5;
+    if (m.page!=reinterpret_cast<int*>(base+expected->page) ||
+        m.category!=reinterpret_cast<int*>(base+expected->category)) return 6;
 
     // Model a changed redraw routine, then mismatched category read/write operands.
     for (auto* mismatch : {m.redraw.target,m.step.target+0xdc}) {
